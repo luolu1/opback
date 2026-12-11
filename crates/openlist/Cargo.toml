@@ -1,0 +1,17 @@
+[package]
+name = "opback-openlist"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Small blocking client for the OpenList HTTP API"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+time = { workspace = true }
+ureq = { workspace = true }
+percent-encoding = { workspace = true }
+
+[dev-dependencies]
+tiny_http = { workspace = true }

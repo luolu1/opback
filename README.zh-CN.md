@@ -2,7 +2,7 @@
 
 > **简体中文** | [English](README.md)
 
-用「中心管理面板 + 各机器 Agent」替代在每台机器上手动配置 rclone 的备份方案。
+用「中心管理面板 + 各机器 Agent」替代在每台机器上手动配置 rclone 的备份方案。**采用 Rust 编写**：面板与 Linux Agent 是 `crates/` 下的 Cargo workspace，仅 macOS/Windows Agent 保留少量 Go 用于交叉编译。
 
 - **面板（panel）**：一台机器上运行，提供 Web UI 与 API。用科技风仪表盘统一管理各节点、备份任务、多个 OpenList 连接，并查看详细的运行记录。可选接入 **Telegram 机器人**，推送备份成功/失败并支持命令查询任务同步情况。
 - **Agent**：每台需要备份的机器上运行。定时向面板同步，领取任务与命令，把本地文件备份到指定的 OpenList，并回传结果。支持从面板**远程卸载**自身。
@@ -104,7 +104,7 @@ Agent 在每个节点本地维护一份 manifest（相对路径 → 文件大小
 
 ### Telegram 机器人推送与查询（可选）
 
-面板内置一个轻量 Telegram 机器人（仅用 Go 标准库实现，无需额外依赖），用于把备份结果推送到手机，并支持用命令查询各任务的同步情况。在「设置」页配置后生效：
+面板内置一个轻量 Telegram 机器人（依赖极少的 HTTP 客户端实现，无第三方 SDK），用于把备份结果推送到手机，并支持用命令查询各任务的同步情况。在「设置」页配置后生效：
 
 - **Bot Token**：在 Telegram 里找 [@BotFather](https://t.me/BotFather) 创建机器人获得。
 - **Chat ID**：填好 Bot Token 并**保存**后，直接在 Telegram 里给机器人发送 **`/id`**，它会回复本会话的 Chat ID，把它填到上面即可（推荐）。也可点 Chat ID 输入框旁的**「获取」**按钮，面板会列出最近给机器人发过消息的会话供点选，**选中后会自动保存**，无需再手动点「保存」；群组 ID 通常为负数。
@@ -153,7 +153,8 @@ Agent 在每个节点本地维护一份 manifest（相对路径 → 文件大小
 
 ### 前置条件
 
-- Go 1.24+（仅编译时需要，运行只需编译出的单文件二进制）。
+- **Rust 1.80+** 与 Cargo（仅编译时需要，运行只需编译出的二进制）。
+- **Go 1.24+** —— 仅用于编译 macOS/Windows 版 Agent。面板与 Linux Agent 是纯 Rust；`darwin`/`windows` 仍用 Go，是因为 Rust 交叉到这两个平台需要 macOS SDK 或 mingw 工具链（`ring` 还需要 C 编译器），而 Go 零依赖即可交叉编译。
 - 一个可用的 OpenList，已知其地址、用户名与密码。
 
 ### 1. 编译
@@ -167,18 +168,28 @@ make build
 #   bin/opback-agent   Agent
 ```
 
-若想一次编译多平台 Agent 二进制：
+两个二进制内置的版本号取自 `VERSION`（默认 `v0.1.1`），可在命令行覆盖：
+
+```bash
+make build VERSION=v0.2.0
+./bin/opback-panel -version   # v0.2.0
+```
+
+若想一次编译安装脚本可分发的全部平台 Agent 二进制：
 
 ```bash
 make cross
-# bin/opback-agent-linux-amd64
-# bin/opback-agent-linux-arm64
-# bin/opback-agent-linux-arm
-# bin/opback-agent-windows-amd64.exe
-# bin/opback-agent-darwin-arm64
+# bin/opback-agent-linux-amd64       (Rust)
+# bin/opback-agent-linux-arm64       (Rust)
+# bin/opback-agent-linux-arm         (Rust)
+# bin/opback-agent-darwin-arm64      (Go)
+# bin/opback-agent-darwin-amd64      (Go)
+# bin/opback-agent-windows-amd64.exe (Go)
 ```
 
-> 这些二进制会被面板的**一键安装脚本**（`/install.sh`）按平台分发给目标机器。若跳过 `make cross`，目标机执行安装命令时会返回“未找到该平台的 agent 二进制”。
+`make cross` = `cross-linux`（Rust，需先 `rustup target add` 并安装对应交叉链接器，如 `gcc-aarch64-linux-gnu`）+ `agents-legacy`（Go）。也可只跑其中一半：`make cross-linux` 或 `make agents-legacy`。
+
+> 这些二进制会被面板的**一键安装脚本**（`/install.sh`）按平台分发给目标机器。若跳过 `make cross`（或使用 Docker 构建，镜像会自动完成），目标机执行安装命令时会返回“未找到该平台的 agent 二进制”。
 
 ### 2. 启动面板
 
@@ -374,7 +385,7 @@ sudo systemctl enable --now opback-agent
 
 ### Docker Compose：面板
 
-仓库自带 `Dockerfile`（多阶段构建，同时交叉编译各平台 agent 二进制）、`docker-compose.yml` 与根目录 `config.json`（定义前后端 host/port）。默认约定：
+仓库自带 `Dockerfile`（多阶段构建：Rust 阶段编译面板与 Linux Agent，Go 阶段交叉编译 macOS/Windows Agent）、`docker-compose.yml` 与根目录 `config.json`（定义前后端 host/port）。默认约定：
 
 - `config.json` 以只读方式挂载到容器内 `/app/config.json`，并由 `-config` 指定，因此 **host/port 由配置文件定义**。
 - 持久化数据挂载到宿主机 `./data`（容器内 `/data`）；Agent 二进制位于容器内 `/app/bin`。
@@ -648,31 +659,54 @@ options:
 
 ## 开发
 
+面板与 Linux Agent 使用 **Rust** 编写（`crates/` 下的 Cargo workspace）。macOS/Windows 版 Agent 仍由 `cmd/agent` + `internal/` 下的 Go 源码编译——这两个目标平台所需的 SDK/工具链由 Go 免费提供。
+
 ```bash
-make test    # 运行全部测试（含 e2e：真实备份流程 + 面板/Agent HTTP 全链路）
-make vet     # go vet
-make fmt     # gofmt -w .
-make build   # 编译面板与 Agent
-make cross   # 交叉编译多平台 Agent
-make clean   # 清理 bin/
+make test          # 运行全部测试（cargo test --workspace；含 e2e 真实备份流程 + 面板/Agent HTTP）
+make vet           # cargo check --workspace --all-targets
+make fmt           # cargo fmt --all
+make build         # 编译面板与 Agent（默认 VERSION=v0.1.1）
+make cross         # 交叉编译安装脚本可分发的全部平台 Agent
+make cross-linux   # 仅 Rust：Linux amd64/arm64/arm
+make agents-legacy # 仅 Go：darwin arm64/amd64、windows amd64
+make clean         # 清理 bin/ 与 target/
+
+# 遗留 Go 构建（回退 / 参考用）
+make go-build      # bin/opback-panel-go、bin/opback-agent-go
+make go-test
+make go-vet
 ```
 
-项目仅使用 Go 标准库，无第三方依赖，便于交叉编译为单文件二进制。
+各目标所需工具链：
+
+| 目标 | 工具链 |
+| --- | --- |
+| 面板、Linux Agent（本机） | Rust 1.80+（无需 C 工具链） |
+| Linux Agent 交叉（arm64/arm） | `rustup target add …` + 交叉链接器 `gcc-<arch>-linux-gnu` |
+| darwin / windows Agent | 仅需 Go 1.24+（`CGO_ENABLED=0`） |
 
 关键目录：
 
 ```
-cmd/panel            面板入口
-cmd/agent            Agent 入口
-internal/config      JSON 配置文件（web.host/port、agent.host/port、TLS、enroll token 等）
-internal/panel       面板：路由、鉴权、管理 API、Agent API、2FA、安全中间件、内嵌 Web UI
-internal/agent       Agent：注册、sync、本地调度、备份引擎、增量 manifest
-internal/openlist    OpenList 客户端（流式上传、分页列举、自动重登）
-internal/store       JSON 持久化与 CRUD（PBKDF2 口令、2FA、会话 epoch）
-internal/types       面板与 Agent 共享的数据结构与 sync 协议
+Cargo.toml           Rust workspace 根与共享依赖
+Cargo.lock           锁定的依赖版本（已提交）
+crates/types         共享数据结构与 sync 协议（与 Go 线格式字节级兼容）
+crates/config        JSON 配置文件（web.host/port、agent.host/port、TLS、enroll token 等）
+crates/store         JSON 持久化与 CRUD（PBKDF2 口令、2FA、会话 epoch）
+crates/openlist      OpenList 客户端（流式上传、分页列举、自动重登）
+crates/agent         Agent：注册、sync、本地调度、备份引擎、增量 manifest
+crates/panel         面板：路由、鉴权、管理 API、Agent API、2FA、安全中间件、Telegram bot、内嵌 Web UI
+internal/panel/web   内嵌 Web UI 资源（index.html、app.js、style.css）——Rust 构建也复用
+cmd/agent            Go Agent 入口（仅 macOS/Windows 构建）
+cmd/panel            Go 面板入口（仅遗留回退构建）
+internal/            Go 实现，保留用于 darwin/windows Agent 与回退
 internal/e2e         端到端与 HTTP 集成测试
 deploy/              systemd 单元、env 与 JSON 配置示例
-Dockerfile           Docker 镜像（面板 + 各平台 agent 二进制）
+Dockerfile           多阶段镜像：Rust 面板 + Rust Linux Agent + Go macOS/Windows Agent
 docker-compose.yml   仅部署面板的 Compose 示例
 SECURITY.md          安全模型、加固清单与剩余风险
 ```
+
+### 数据兼容性
+
+Rust 版与 Go 版读写同一份 `store.json`，两者可互换：任一方写出的 `data/` 目录都能被另一方直接服务，无需迁移。口令哈希（`pbkdf2$210000$…` 与旧版 `sha256`）、2FA 状态、会话、节点、任务、运行记录与设置均可完整往返。Agent↔面板 的 JSON 协议同样未变，因此 Go Agent 可对接 Rust 面板，反之亦然。

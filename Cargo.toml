@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/types",
+    "crates/config",
+    "crates/store",
+    "crates/openlist",
+    "crates/agent",
+    "crates/panel",
+]
+
+[workspace.package]
+version = "0.1.1"
+edition = "2021"
+license = "MIT"
+rust-version = "1.80"
+
+[workspace.dependencies]
+opback-types = { path = "crates/types" }
+opback-config = { path = "crates/config" }
+opback-store = { path = "crates/store" }
+opback-openlist = { path = "crates/openlist" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = { version = "0.3", features = ["serde", "formatting", "parsing", "macros"] }
+sha1 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["simple"] }
+rand = "0.8"
+hex = "0.4"
+subtle = "2"
+ureq = { version = "2", features = ["json"] }
+percent-encoding = "2"
+globset = "0.4"
+tiny_http = { version = "0.12", features = ["ssl-rustls"] }
+data-encoding = "2"
+libc = "0.2"
+filetime = "0.2"
+signal-hook = "0.3"
+
+# Keep debug artifacts small: the workspace lives on a small disk.
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = true
+lto = "thin"

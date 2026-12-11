@@ -15,8 +15,12 @@ agent-state/
 *.tmp
 
 # Compiled binaries (built locally, not tracked)
-agent
-panel
+/agent
+/panel
 
 # OMO tooling
 .omo/
+
+# Rust build output
+/target
+**/*.rs.bk

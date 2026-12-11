@@ -1,0 +1,11 @@
+[package]
+name = "opback-config"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "File-based panel configuration for opback"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,14 @@
+[package]
+name = "opback-types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Shared data model for the opback panel and agent"
+
+[dependencies]
+serde = { workspace = true }
+time = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

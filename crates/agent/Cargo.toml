@@ -1,0 +1,28 @@
+[package]
+name = "opback-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "opback backup agent"
+
+[dependencies]
+opback-types = { workspace = true }
+opback-openlist = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+time = { workspace = true }
+rand = { workspace = true }
+hex = { workspace = true }
+globset = { workspace = true }
+ureq = { workspace = true }
+libc = { workspace = true }
+filetime = { workspace = true }
+signal-hook = { workspace = true }
+
+[[bin]]
+name = "opback-agent"
+path = "src/main.rs"
+
+[dev-dependencies]
+tiny_http = { workspace = true }

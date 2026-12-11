@@ -3,7 +3,9 @@
 > **English** | [简体中文](README.zh-CN.md)
 
 A central panel + per-host Agent that replaces hand-written `rclone` backup
-scripts on every machine.
+scripts on every machine. **Written in Rust**: the panel and the Linux Agents are
+a Cargo workspace (`crates/`), with small Go only for the cross-compiled
+macOS/Windows Agents.
 
 - **Panel**: runs on one host and serves a Web UI + API. A dashboard manages
   nodes, backup jobs and multiple OpenList connections, and shows detailed run
@@ -18,7 +20,7 @@ scripts on every machine.
   rate-limiting, `Origin`/`Sec-Fetch-Site` checks, PBKDF2 password hashing and
   hardened response headers. A CLI reset path exists if you lose the password or
   2FA device.
-- **Deployment**: a single static binary, with **systemd**, **Docker/Compose**
+- **Deployment**: a single binary, with **systemd**, **Docker/Compose**
   and **cron one-shot** options. `host`/`port` are defined in a JSON config file.
 
 The panel only distributes configuration; **scheduling runs locally on each
@@ -138,7 +140,11 @@ out, reset from the CLI without logging in (see [Configuration](#configuration))
 
 ### Prerequisites
 
-- Go 1.24+ (build only; the runtime needs just the compiled binary).
+- **Rust 1.80+** with Cargo (build only; the runtime needs just the compiled binary).
+- **Go 1.24+** — only to build the macOS/Windows Agent binaries. The panel and the
+  Linux Agents are pure Rust; Go is used for `darwin`/`windows` because Rust would
+  need a macOS SDK or a mingw toolchain (plus a C compiler for `ring`), whereas Go
+  cross-compiles them with no extra packages.
 - A reachable OpenList with a known URL, username and password.
 
 ### 1. Build
@@ -152,16 +158,29 @@ make build
 #   bin/opback-agent   Agent
 ```
 
-To cross-compile Agent binaries for several platforms at once:
+The version baked into both binaries comes from `VERSION` (default `v0.1.1`) and
+can be overridden on the command line:
+
+```bash
+make build VERSION=v0.2.0
+./bin/opback-panel -version   # v0.2.0
+```
+
+To cross-compile Agent binaries for every platform the installer serves:
 
 ```bash
 make cross
-# bin/opback-agent-linux-amd64
-# bin/opback-agent-linux-arm64
-# bin/opback-agent-linux-arm
-# bin/opback-agent-windows-amd64.exe
-# bin/opback-agent-darwin-arm64
+# bin/opback-agent-linux-amd64     (Rust)
+# bin/opback-agent-linux-arm64     (Rust)
+# bin/opback-agent-linux-arm       (Rust)
+# bin/opback-agent-darwin-arm64    (Go)
+# bin/opback-agent-darwin-amd64    (Go)
+# bin/opback-agent-windows-amd64.exe (Go)
 ```
+
+`make cross` runs `cross-linux` (Rust, needs the matching `rustup target` and a
+cross linker such as `gcc-aarch64-linux-gnu`) followed by `agents-legacy` (Go).
+Run just one half with `make cross-linux` or `make agents-legacy`.
 
 > These binaries are what the panel's **one-line installer** (`/install.sh`)
 > serves per platform. Without `make cross` (or the Docker build, which does it
@@ -400,7 +419,8 @@ sudo systemctl enable --now opback-agent
 
 ### Docker Compose: panel
 
-The repo ships a `Dockerfile` (multi-stage, also cross-compiles Agent binaries),
+The repo ships a `Dockerfile` (multi-stage: a Rust stage builds the panel and the
+Linux Agents, a Go stage cross-compiles the macOS/Windows Agents),
 `docker-compose.yml`, and a root `config.json` for host/port. Defaults:
 
 - `config.json` is mounted read-only at `/app/config.json` and passed via
@@ -739,34 +759,64 @@ Possible enhancements:
 
 ## Development
 
+The panel and the Linux Agents are written in **Rust** (a Cargo workspace under
+`crates/`). The macOS/Windows Agents are still built from the Go sources under
+`cmd/agent` + `internal/`, because those two targets need platform SDKs/toolchains
+that Go supplies for free.
+
 ```bash
-make test    # all tests (incl. e2e: real backup flow + panel/Agent HTTP)
-make vet     # go vet
-make fmt     # gofmt -w .
-make build   # build panel and Agent
-make cross   # cross-compile Agent for multiple platforms
-make clean   # clean bin/
+make test        # all tests (cargo test --workspace; incl. e2e backup flow + panel/Agent HTTP)
+make vet         # cargo check --workspace --all-targets
+make fmt         # cargo fmt --all
+make build       # build panel and Agent (VERSION=v0.1.1 by default)
+make cross       # cross-compile the installer's per-platform Agent binaries
+make cross-linux # Rust only: Linux amd64/arm64/arm
+make agents-legacy # Go only: darwin arm64/amd64, windows amd64
+make clean       # clean bin/ and target/
+
+# Legacy Go build (rollback / reference)
+make go-build    # bin/opback-panel-go, bin/opback-agent-go
+make go-test
+make go-vet
 ```
 
-The project uses only the Go standard library, so it cross-compiles easily into a
-single static binary.
+Requirements per target:
+
+| Target | Toolchain |
+| --- | --- |
+| panel, Linux Agent (native) | Rust 1.80+ (no C toolchain needed) |
+| Linux Agent cross (arm64/arm) | `rustup target add …` + `gcc-<arch>-linux-gnu` cross linker |
+| darwin / windows Agent | Go 1.24+ only (`CGO_ENABLED=0`) |
 
 Key directories:
 
 ```
-cmd/panel            panel entrypoint
-cmd/agent            Agent entrypoint
-internal/config      JSON config (web.host/port, agent.host/port, TLS, enroll token, …)
-internal/panel       panel: routing, auth, admin API, Agent API, 2FA, security middleware, embedded Web UI
-internal/agent       Agent: register, sync, local scheduling, backup engine, incremental manifest
-internal/openlist    OpenList client (streaming upload, paginated list, auto re-login)
-internal/store       JSON persistence & CRUD (PBKDF2 passwords, 2FA, session epoch)
-internal/types       shared data structures and sync protocol
-internal/e2e         end-to-end and HTTP integration tests
+Cargo.toml           Rust workspace root and shared dependencies
+Cargo.lock           pinned dependency versions (committed)
+crates/types         shared data structures + sync protocol (byte-compatible with the Go wire format)
+crates/config        JSON config (web.host/port, agent.host/port, TLS, enroll token, …)
+crates/store         JSON persistence & CRUD (PBKDF2 passwords, 2FA, session epoch)
+crates/openlist      OpenList client (streaming upload, paginated list, auto re-login)
+crates/agent         Agent: register, sync, local scheduling, backup engine, incremental manifest
+crates/panel         panel: routing, auth, admin API, Agent API, 2FA, security middleware, Telegram bot, embedded Web UI
+internal/panel/web   embedded Web UI assets (index.html, app.js, style.css) — shared by the Rust build
+cmd/agent            Go Agent entrypoint (macOS/Windows builds only)
+cmd/panel            Go panel entrypoint (legacy rollback build only)
+internal/            Go implementation, kept for the darwin/windows Agents and rollback
+internal/e2e         Go end-to-end and HTTP integration tests
 deploy/              systemd units, env and JSON config examples
 docs/                troubleshooting guides (EN + ZH)
-Dockerfile           Docker image (panel + per-platform Agent binaries)
+Dockerfile           multi-stage image: Rust panel + Rust Linux Agents + Go macOS/Windows Agents
 docker-compose.yml   Compose example (panel only)
 config.json          Compose config (host/port + container paths)
 SECURITY.md          security model, hardening checklist and residual risk
 ```
+
+### Data compatibility
+
+The Rust port reads and writes the same `store.json` as the Go build, so the two
+are interchangeable: a `data/` directory written by either can be served by the
+other without migration. Password hashes (`pbkdf2$210000$…` and the legacy
+`sha256` form), 2FA state, sessions, nodes, jobs, runs and settings all round-trip.
+The Agent↔panel JSON protocol is likewise unchanged, so a Go Agent works against
+a Rust panel and vice versa.
